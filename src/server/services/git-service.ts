@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { DiffDocument, DiffFile, DiffScope, GitBranchInfo, GitChangedFile, GitCommitDetail, GitCommitSummary, GitGraphCommit, GitState, GitStatusSnapshot, GitRepositoryInfo, GitHistoryPage, HistoryScope } from "../../shared/contracts.js";
 import { AppError } from "../errors.js";
-import { GitRunner } from "../infrastructure/git-runner.js";
-import { WorkspaceService } from "./workspace-service.js";
+import type { GitCommandRunner } from "../infrastructure/git-runner.js";
+import type { GitRepositorySource } from "./git-source.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const validHash = /^[0-9a-f]{4,64}$/i;
@@ -14,7 +14,7 @@ export class GitService {
   private snapshots = new Map<string, GitStatusSnapshot>();
   private detailedSnapshots = new Set<string>();
   private statusQueries = new Map<string, Promise<GitStatusSnapshot>>();
-  constructor(private workspace: WorkspaceService) {}
+  constructor(private workspace: GitRepositorySource) {}
 
   private context(repositoryId?: string) {
     return this.workspace.getRepository(repositoryId);
@@ -36,7 +36,7 @@ export class GitService {
     return this.statusAt(repository, runner, force, includeStats);
   }
 
-  async statusAt(repository: Pick<GitRepositoryInfo, "id">, runner: GitRunner, force = true, includeStats = true): Promise<GitStatusSnapshot> {
+  async statusAt(repository: Pick<GitRepositoryInfo, "id">, runner: GitCommandRunner, force = true, includeStats = true): Promise<GitStatusSnapshot> {
     const cached = this.snapshots.get(repository.id);
     if (cached && !force && (!includeStats || this.detailedSnapshots.has(repository.id))) return cached;
     const key = `${repository.id}:${includeStats}`;
@@ -54,14 +54,22 @@ export class GitService {
     return query;
   }
 
-  private async readStatus(repository: Pick<GitRepositoryInfo, "id">, runner: GitRunner, includeStats: boolean): Promise<GitStatusSnapshot> {
-    const raw = await runner.run(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]);
+  private async readStatus(repository: Pick<GitRepositoryInfo, "id">, runner: GitCommandRunner, includeStats: boolean): Promise<GitStatusSnapshot> {
+    const raw = await runner.run(["status", "--porcelain=v2", "-z", "--branch", "--ahead-behind", "--untracked-files=all"]);
     const records = raw.toString("utf8").split("\0").filter(Boolean);
     const files: GitChangedFile[] = [];
     let branch: string | null = null;
     let head: string | null = null;
+    let upstream: string | undefined;
+    let tracking: GitStatusSnapshot["tracking"];
     for (let i = 0; i < records.length; i++) {
       const record = records[i];
+      if (record.startsWith("# branch.upstream ")) { upstream = record.slice(18); continue; }
+      if (upstream && record.startsWith("# branch.ab ")) {
+        const match = record.match(/^# branch\.ab \+(\d+) -(\d+)$/);
+        if (match) tracking = { ref: upstream, ahead: Number(match[1]), behind: Number(match[2]) };
+        continue;
+      }
       if (record.startsWith("# branch.head ")) { const value = record.slice(14); branch = value === "(detached)" ? null : value; continue; }
       if (record.startsWith("# branch.oid ")) { const value = record.slice(13); head = value === "(initial)" ? null : value; continue; }
       if (record.startsWith("? ")) { files.push({ path: record.slice(2), indexStatus: "?", worktreeStatus: "?", categories: ["untracked"] }); continue; }
@@ -103,7 +111,7 @@ export class GitService {
     this.revisions.set(repository.id, revision);
     const counts = { conflicted: 0, staged: 0, unstaged: 0, untracked: 0 };
     for (const file of files) for (const category of file.categories) counts[category]++;
-    const snapshot = { repositoryId: repository.id, revision, branch, head, detached: !branch && Boolean(head), clean: files.length === 0, files, counts };
+    const snapshot = { repositoryId: repository.id, revision, branch, head, tracking, detached: !branch && Boolean(head), clean: files.length === 0, files, counts };
     return snapshot;
   }
 
@@ -264,7 +272,7 @@ export class GitService {
     return result;
   }
 
-  private async readGit(runner: GitRunner, spec: string) {
+  private async readGit(runner: GitCommandRunner, spec: string) {
     const buffer = await runner.run(["show", spec], { allowFailure: true });
     if (buffer.includes(0)) return { binary: true, text: undefined };
     return { binary: false, text: buffer.toString("utf8") };
@@ -307,7 +315,7 @@ export class GitService {
     const records = (await runner.run(args, { allowFailure: scope !== "commit" })).toString("utf8").split("\0").filter(Boolean);
     const changes = this.parseNameStatus(records);
     if (scope === "working" || scope === "all") {
-      const untracked = (await this.status(false, repository.id)).files.filter((f) => f.categories.includes("untracked") && (!selectedPath || f.path === selectedPath));
+      const untracked = (await this.status(repository.source === "ssh", repository.id, false)).files.filter((f) => f.categories.includes("untracked") && (!selectedPath || f.path === selectedPath));
       for (const file of untracked) if (!changes.some((c) => c.path === file.path)) changes.push({ code: "A", status: "added", path: file.path });
     }
     const files: DiffFile[] = [];
@@ -325,8 +333,9 @@ export class GitService {
         if (scope === "staged") newSide = await this.readGit(runner, `:${change.path}`);
         else if (scope === "commit") newSide = await this.readGit(runner, `${hash}:${change.path}`);
         else {
-          const absolute = path.join(repository.repositoryRoot, change.path);
-          const buffer = await readFile(absolute).catch(() => Buffer.alloc(0));
+          const buffer = this.workspace.readWorktreeFile
+            ? await this.workspace.readWorktreeFile(change.path)
+            : await readFile(path.join(repository.repositoryRoot, change.path)).catch(() => Buffer.alloc(0));
           newSide = buffer.includes(0) ? { binary: true, text: undefined } : { binary: false, text: buffer.toString("utf8") };
         }
       }
