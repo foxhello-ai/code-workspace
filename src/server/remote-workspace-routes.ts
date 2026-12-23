@@ -1,14 +1,16 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { RemoteHostInput } from "../shared/contracts.js";
 import { AppError } from "./errors.js";
-import { config } from "./config.js";
 import { RemoteGitManager } from "./services/remote-git-manager.js";
 import { hostInput, sshAliases } from "./services/remote-hosts.js";
 import { testSshHost } from "./services/remote-files.js";
 
 function canManage(request: FastifyRequest) {
   const loopback = ["127.0.0.1", "localhost", "::1", "::ffff:127.0.0.1"];
-  return loopback.includes(config.host) && loopback.includes(request.ip)
+  // Binding the service to 0.0.0.0/:: is compatible with local administration;
+  // the request itself must still originate from loopback and must not carry
+  // proxy forwarding headers.
+  return loopback.includes(request.ip)
     && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(request.headers.host ?? "")
     && !request.headers.forwarded && !request.headers["x-forwarded-for"] && !request.headers["x-forwarded-host"]
     && Boolean(request.headers["x-code-workspace-session"]);

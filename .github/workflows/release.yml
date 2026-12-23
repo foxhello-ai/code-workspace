@@ -69,8 +69,16 @@ jobs:
         id: compile
         run: npm run typecheck && npm run build
 
+      # The application test suite exercises POSIX SSH shells and POSIX remote
+      # paths. It is intentionally run on Linux/macOS; Windows has its own
+      # installer/service smoke tests below.
       - name: Verify application
+        if: runner.os != 'Windows'
         run: npm test && npm run test:release
+
+      - name: Verify release scripts on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:release
 
       - name: Build release archive with platform dependencies
         id: package
@@ -121,7 +129,16 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           notes="docs/releases/$RELEASE_TAG.md"
-          if [ -f "$notes" ]; then
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # A failed/retried tag may already have an empty release. Make the
+            # publish step idempotent and replace any incomplete assets.
+            gh release upload "$RELEASE_TAG" release/*.tar.gz release/*.zip release/*.sha256 --clobber
+            if [ -f "$notes" ]; then
+              gh release edit "$RELEASE_TAG" --title "Code Workspace $RELEASE_TAG" --notes-file "$notes" --draft=false --prerelease=false
+            else
+              gh release edit "$RELEASE_TAG" --title "Code Workspace $RELEASE_TAG" --draft=false --prerelease=false
+            fi
+          elif [ -f "$notes" ]; then
             gh release create "$RELEASE_TAG" release/*.tar.gz release/*.zip release/*.sha256 --title "Code Workspace $RELEASE_TAG" --notes-file "$notes"
           else
             gh release create "$RELEASE_TAG" release/*.tar.gz release/*.zip release/*.sha256 --title "Code Workspace $RELEASE_TAG" --generate-notes
