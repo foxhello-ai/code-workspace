@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, CornerUpLeft, FileCheck2, FolderGit2, GitBranch, Layers } from "lucide-react";
-import type { ChangeCategory, GitRepositoryInfo, GitWorktree } from "../shared/contracts";
+import { ChevronDown, FileCheck2, FolderGit2, GitBranch, Layers } from "lucide-react";
+import type { ChangeCategory, GitRepositoryInfo, GitWorktree, RemoteGitTargetInfo } from "../shared/contracts";
 import { api } from "./api";
 import { GitDiff, type DiffSelection } from "./GitDiff";
 import { groupByGitAddress, HistoryPanel, SyncControl } from "./GitPanels";
@@ -22,7 +22,9 @@ export function RepositorySidebar({ scope, onScope, current, active = true }: { 
   </nav>;
 }
 
-export function GitWorkspace({ repository, tab, onTab, active, branchPicker, focusHash, focusRequest, onWorktree, historyWorktree }: {
+export function GitWorkspace({ repository, tab, onTab, active, branchPicker, focusHash, focusRequest, onWorktree, historyWorktree, source = "local", targetId, remoteTarget, graphSidebar, worktrees = [] }: {
+  graphSidebar?: HTMLElement | null;
+  worktrees?: GitWorktree[];
   repository: GitRepositoryInfo | null;
   tab: "changes" | "history";
   onTab(tab: "changes" | "history"): void;
@@ -32,33 +34,63 @@ export function GitWorkspace({ repository, tab, onTab, active, branchPicker, foc
   focusRequest?: number;
   onWorktree(id: string): void;
   historyWorktree?: GitWorktree;
+  source?: "local" | "remote";
+  targetId?: string;
+  remoteTarget?: RemoteGitTargetInfo;
 }) {
-  const status = useQuery({ queryKey: ["git", "status", repository?.id], queryFn: () => api.gitStatus(repository!.id), enabled: Boolean(repository) && active && !historyWorktree, retry: false });
-  if (!repository) return <div className="workbench-page"><h1>Git</h1><p className="panel-empty">未发现 Git 项目。请在 Worktree 中选择可访问的本地仓库。</p></div>;
-  return <div className="workbench-page git-workspace">
-    <header className="workbench-page-title"><div><h1>Git</h1><p>{repository.name} <span>／</span> {historyWorktree?.path.split(/[\\/]/).at(-1) ?? (repository.workspacePath || repository.name)}</p></div><SyncControl repositoryGroupId={repository.repositoryGroupId}/></header>
-    <div className="git-context-bar">
-      {historyWorktree ? <span className="workbench-chip"><GitBranch size={14}/>{historyWorktree.branch ?? "detached HEAD"}</span> : branchPicker}
-      <code>{(historyWorktree?.head ?? repository.head)?.slice(0, 8) ?? "无提交"}</code>
-      {historyWorktree && <span className="workbench-chip">{historyWorktree.missing ? "目录缺失 · 只读历史" : historyWorktree.inWorkspace ? "只读历史" : "工作区外 · 只读历史"}</span>}
-      <button className="workbench-back" onClick={() => onWorktree(historyWorktree?.worktreeId ?? repository.worktreeId)}><CornerUpLeft size={14}/>Worktree 详情</button>
-    </div>
-    {historyWorktree && <p className="boundary-note">从所属本地仓库读取所选 Worktree 的提交；文件与分支操作限于当前工作区。</p>}
-    <div className="git-workspace-tabs" role="tablist" aria-label="Git 视图">
-      <button id="git-changes-tab" role="tab" aria-selected={tab === "changes"} aria-controls="git-changes-content" disabled={Boolean(historyWorktree)} onClick={() => onTab("changes")}>工作区修改{status.data && <small>{status.data.files.length}</small>}</button>
-      <button id="git-history-tab" role="tab" aria-selected={tab === "history"} aria-controls="git-history-content" onClick={() => onTab("history")}>提交历史</button>
-    </div>
+  const remoteRepository = source === "remote" && remoteTarget ? {
+    id: remoteTarget.id,
+    repositoryGroupId: remoteTarget.id,
+    worktreeId: remoteTarget.id,
+    commonDir: remoteTarget.path,
+    name: remoteTarget.name,
+    workspacePath: "",
+    repositoryRoot: remoteTarget.path,
+    branch: null,
+    head: null,
+    detached: false,
+    current: true,
+    discoveryDepth: 0,
+    source: "ssh" as const,
+    hostId: remoteTarget.hostId,
+    remotePath: remoteTarget.path
+  } satisfies GitRepositoryInfo : null;
+  const effectiveRepository = repository ?? remoteRepository;
+  const isRemote = source === "remote";
+  const status = useQuery({
+    queryKey: ["git", source, targetId, "status", effectiveRepository?.id],
+    queryFn: () => isRemote ? api.remoteStatus(targetId!) : api.gitStatus(effectiveRepository!.id),
+    enabled: Boolean(effectiveRepository) && active && !historyWorktree && (!isRemote || Boolean(targetId)),
+    retry: false
+  });
+  if (!effectiveRepository) return <div className="workbench-page"><h1>Git</h1><p className="panel-empty">未发现 Git 项目。请在 Worktree 中选择可访问的本地仓库。</p></div>;
+  const currentTree = historyWorktree ?? worktrees.find(w => w.path === effectiveRepository.repositoryRoot);
+  const treeId = currentTree?.worktreeId ?? (!isRemote ? effectiveRepository.worktreeId : undefined);
+  const branch = currentTree?.branch ?? status.data?.branch ?? effectiveRepository.branch;
+  return <div className={`workbench-page git-workspace ${tab === "history" ? "graph-home" : ""}`}>
+    <header className="graph-header">
+      <div className="git-workspace-tabs" role="tablist" aria-label="Git 视图">
+        <button id="git-history-tab" role="tab" aria-selected={tab === "history"} aria-controls="git-history-content" onClick={() => onTab("history")}>提交历史</button>
+        <button id="git-changes-tab" role="tab" aria-selected={tab === "changes"} aria-controls="git-changes-content" disabled={Boolean(historyWorktree)} onClick={() => onTab("changes")}>工作区修改{status.data && <small>{status.data.files.length}</small>}</button>
+      </div>
+      {tab === "changes" && !isRemote ? branchPicker : <span className="workbench-chip" title={branch ?? "detached HEAD"}><GitBranch size={14}/>{branch ?? "HEAD"}</span>}
+      <button className="graph-path" title={currentTree?.path ?? effectiveRepository.repositoryRoot} disabled={!treeId} onClick={() => treeId && onWorktree(treeId)}>
+        <FolderGit2 size={14}/><span>{currentTree?.path ?? effectiveRepository.repositoryRoot}</span>
+      </button>
+      {!isRemote && <SyncControl repositoryGroupId={effectiveRepository.repositoryGroupId}/>}
+    </header>
+    {historyWorktree && <p className="boundary-note">所选 Worktree 仅查看历史，文件操作限于当前工作区。</p>}
     <section id="git-changes-content" role="tabpanel" aria-labelledby="git-changes-tab" hidden={tab !== "changes"}>
-      <ChangesWorkbench key={repository.id} repository={repository} active={active && tab === "changes" && !historyWorktree} onHistory={() => onTab("history")}/>
+      <ChangesWorkbench key={effectiveRepository.id} repository={effectiveRepository} targetId={isRemote ? targetId : undefined} active={active && tab === "changes" && !historyWorktree} onHistory={() => onTab("history")}/>
     </section>
     <section id="git-history-content" role="tabpanel" aria-labelledby="git-history-tab" hidden={tab !== "history"}>
-      <HistoryPanel key={repository.id} repository={repository} focusHash={focusHash} focusRef={historyWorktree?.branch ? `refs/heads/${historyWorktree.branch}` : undefined} focusRequest={focusRequest} onWorktree={onWorktree} active={active && tab === "history"} embedded/>
+      <HistoryPanel key={`${source}:${effectiveRepository.id}`} repository={effectiveRepository} graphSidebar={graphSidebar} worktrees={worktrees} branch={branch} focusHash={focusHash} focusRef={historyWorktree?.branch ? `refs/heads/${historyWorktree.branch}` : undefined} focusRequest={focusRequest} onWorktree={onWorktree} active={active && tab === "history"} embedded source={source} targetId={targetId}/>
     </section>
   </div>;
 }
 
-export function ChangesWorkbench({ repository, active = true, onHistory }: { repository: GitRepositoryInfo; active?: boolean; onHistory(): void }) {
-  const query = useQuery({ queryKey: ["git", "status", repository.id], queryFn: () => api.gitStatus(repository.id), enabled: active, retry: false });
+export function ChangesWorkbench({ repository, active = true, onHistory, targetId }: { repository: GitRepositoryInfo; targetId?: string; active?: boolean; onHistory(): void }) {
+  const query = useQuery({ queryKey: targetId ? ["git", "remote", targetId, "status", repository.id] : ["git", "status", repository.id], queryFn: () => targetId ? api.remoteStatus(targetId) : api.gitStatus(repository.id), enabled: active, retry: false });
   const [selection, setSelection] = useState<DiffSelection>();
   const groups: Array<{ category: ChangeCategory; label: string; scope: "working" | "staged" }> = [
     { category: "conflicted", label: "冲突", scope: "working" }, { category: "staged", label: "已暂存", scope: "staged" },
@@ -73,7 +105,7 @@ export function ChangesWorkbench({ repository, active = true, onHistory }: { rep
   if (!entries.length) return <div className="git-clean-state"><FileCheck2 size={30}/><h2>工作目录干净</h2><p>没有待查看的文件改动。</p><button onClick={onHistory}>查看提交历史</button></div>;
   return <div className="changes-workbench">
     <aside className="changes-file-list" aria-label="修改文件">
-      <button className="changes-all" aria-pressed={selected?.scope === "all"} onClick={() => setSelection({ scope: "all" })}>查看全部修改<small>{query.data.files.length}</small></button>
+      {!targetId && <button className="changes-all" aria-pressed={selected?.scope === "all"} onClick={() => setSelection({ scope: "all" })}>查看全部修改<small>{query.data.files.length}</small></button>}
       {groups.map(group => {
         const files = entries.filter(entry => entry.category === group.category);
         return files.length ? <section key={group.category}><h3><ChevronDown size={13}/>{group.label}<small>{files.length}</small></h3>{files.map(({ file }) => <button key={file.path} aria-pressed={selected?.path === file.path && selected.scope === group.scope} onClick={() => setSelection({ scope: group.scope, path: file.path })} title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
@@ -83,6 +115,6 @@ export function ChangesWorkbench({ repository, active = true, onHistory }: { rep
       })}
       <footer>{query.data.files.length} 个文件 · 按暂存状态分别比较</footer>
     </aside>
-    {selected && <GitDiff repositoryId={repository.id} selection={selected} active={active}/>}
+    {selected && <GitDiff repositoryId={repository.id} selection={selected} active={active} source={targetId ? "remote" : "local"} targetId={targetId}/>}
   </div>;
 }

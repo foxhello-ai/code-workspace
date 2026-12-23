@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Editor from "./CodeEditor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, ChevronRight, ChevronsRight, Clock3, Copy, ExternalLink, File, Folder, FolderOpen, GitBranch, GitFork, LogOut, RefreshCw, Save, Search, X, Files, Layers2, Plus, Trash2, XCircle } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, ChevronsRight, Clock3, Copy, ExternalLink, File, Folder, FolderOpen, GitBranch, GitGraph, Layers, LogOut, RefreshCw, Save, Search, X, Files, Layers2, Plus, Trash2, XCircle } from "lucide-react";
 import type { FileTreeEntry, GitBranchInfo, GitRepositoryInfo, GitWorktree, WorkspaceChangeSummary, WorkspaceInfo } from "../shared/contracts";
 import { DiffViewer } from "./DiffViewer";
 import { WorktreePanel } from "./GitPanels";
@@ -9,6 +9,7 @@ import { GitWorkspace, RepositorySidebar } from "./GitWorkspace";
 import { api, ApiClientError, apiSessionId } from "./api";
 import { type TextTab, useAppStore } from "./store";
 import { setChunkReloadGuard } from "./chunkRecovery";
+import { RemoteGitPanel } from "./RemoteGitPanel";
 
 type View = "files" | "changes" | "history" | "worktrees";
 const RECENT_WORKSPACES_KEY = "code-workspace.recent-workspaces";
@@ -32,8 +33,8 @@ function loadSidebarWidth() {
 export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
   const store = useAppStore();
   const queryClient = useQueryClient();
-  const [view, setView] = useState<View>("files");
-  const [lastGitView, setLastGitView] = useState<"changes" | "history">("changes");
+  const [view, setView] = useState<View>("history");
+  const [lastGitView, setLastGitView] = useState<"changes" | "history">("history");
   const [repositoryScope, setRepositoryScope] = useState("all");
   const [historyWorktree, setHistoryWorktree] = useState<GitWorktree>();
   const [worktreeFocusRequest, setWorktreeFocusRequest] = useState(0);
@@ -49,6 +50,7 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
   const [workspaceLoadError, setWorkspaceLoadError] = useState("");
   const workspaceRequest = useRef(0);
   const active = store.tabs.find((tab) => tab.id === store.activeId) ?? null;
+  const [graphSidebar, setGraphSidebar] = useState<HTMLDivElement | null>(null);
   const currentRepository = store.workspace?.git ?? null;
   const initialization = store.workspace?.initialization;
   const gitReady = !initialization || initialization.status === "ready";
@@ -173,7 +175,7 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
     if (switchingWorkspace) return;
     ++workspaceRequest.current;
     setSwitchingWorkspace(true);
-    try { const ws = await api.openWorkspace(target); store.clear(); store.setWorkspace(ws); queryClient.clear(); setWorkspaceLoadError(""); setWatchNotice(""); setWorkspacePath(ws.rootPath); rememberWorkspace(ws.rootPath); setNotice(""); setFocusHash(undefined); setFocusWorktree(undefined); setHistoryWorktree(undefined); setRepositoryScope("all"); setView("files"); }
+    try { const ws = await api.openWorkspace(target); store.clear(); store.setWorkspace(ws); queryClient.clear(); setWorkspaceLoadError(""); setWatchNotice(""); setWorkspacePath(ws.rootPath); rememberWorkspace(ws.rootPath); setNotice(""); setFocusHash(undefined); setFocusWorktree(undefined); setHistoryWorktree(undefined); setRepositoryScope("all"); setView("history"); setLastGitView("history"); }
     catch (error) { setNotice(message(error)); }
     finally { setSwitchingWorkspace(false); }
   }
@@ -223,6 +225,7 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
     try {
       const workspace = await api.selectRepository(repository.id);
       store.setWorkspace(workspace);
+      setHistoryWorktree(undefined); setFocusHash(undefined);
       store.markDiffsStale();
       await queryClient.invalidateQueries({ queryKey: ["git"] });
       setNotice(`当前 Git 项目：${repository.workspacePath || repository.name}`);
@@ -281,10 +284,14 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
   }
   async function chooseScope(scope: string, groupId?: string) {
     setRepositoryScope(scope);
-    if (view === "files" || view === "worktrees") return;
-    if (scope === "all") { setView("worktrees"); return; }
+    if (scope === "all") {
+      const repository = currentRepository ?? store.workspace!.repositories.find(r => r.current) ?? store.workspace!.repositories[0];
+      if (repository && repository !== currentRepository) await selectRepository(repository);
+      setFocusHash(undefined); setHistoryWorktree(undefined); setLastGitView("history"); setView("history");
+      return;
+    }
     const repository = store.workspace!.repositories.find(r => r.repositoryGroupId === groupId && r.current) ?? store.workspace!.repositories.find(r => r.repositoryGroupId === groupId);
-    if (repository && await selectRepository(repository)) { setFocusHash(undefined); setHistoryWorktree(undefined); }
+    if (repository && await selectRepository(repository)) { setFocusHash(undefined); setHistoryWorktree(undefined); setLastGitView("history"); setView("history"); }
     else if (!repository) { setView("worktrees"); setNotice("请选择该本地仓库中的工作目录"); }
   }
   function showGit(tab: "changes" | "history") { setLastGitView(tab); setView(tab); }
@@ -293,7 +300,7 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
     <header className="topbar">
       <div className="brand">Code Workspace</div><div className="workspace-name">{store.workspace.name}</div>
       {!gitReady && <span className="workspace-load-state">{workspaceLoadingText(store.workspace)}</span>}
-      {gitReady && view === "files" && store.workspace.repositories.length > 0 && (
+      {gitReady && store.workspace.repositories.length > 0 && (
         <RepositoryPicker repositories={store.workspace.repositories} current={currentRepository} onSelect={selectRepository}/>
       )}
       {gitReady && view === "files" && currentRepository && (
@@ -304,20 +311,20 @@ export function App({ onLogout = () => undefined }: { onLogout?: () => void }) {
       <button className="logout-button" title="退出登录" onClick={async () => { await api.logout(); store.clear(); queryClient.clear(); onLogout(); }}><LogOut size={15}/></button>
     </header>
     <aside className="activitybar">
+      <NavButton active={view === "changes" || view === "history"} title="Git" onClick={() => { setLastGitView("history"); setView("history"); }}><GitGraph/></NavButton>
+      <NavButton active={view === "worktrees"} title="Worktree" onClick={() => setView("worktrees")}><Layers/></NavButton>
       <NavButton active={view === "files"} title="文件" onClick={() => setView("files")}><Files/></NavButton>
-      <NavButton active={view === "worktrees"} title="Worktree" onClick={() => setView("worktrees")}><GitFork/></NavButton>
-      <NavButton active={view === "changes" || view === "history"} title="Git" onClick={() => setView(lastGitView)}><GitBranch/></NavButton>
     </aside>
     <aside className="sidebar">
-      {view === "files" && <Explorer key={store.workspace.openedAt}
-        onOpen={async (path) => { const openedAt = store.workspace?.openedAt; try { const file = await api.file(path); if (useAppStore.getState().workspace?.openedAt !== openedAt) return; if (file.binary && isPreviewableImage(path)) store.openImage(file); else if (file.binary) setNotice("该二进制文件暂不支持预览"); else if (file.content === null) setNotice("文件过大或编码不受支持，已阻止编辑"); else store.openFile(file); } catch (e) { if (useAppStore.getState().workspace?.openedAt === openedAt) setNotice(message(e)); } }}
+      {(view === "files" || !gitReady) && <Explorer key={store.workspace.openedAt}
+        onOpen={async (path) => { setView("files"); const openedAt = store.workspace?.openedAt; try { const file = await api.file(path); if (useAppStore.getState().workspace?.openedAt !== openedAt) return; if (file.binary && isPreviewableImage(path)) store.openImage(file); else if (file.binary) setNotice("该二进制文件暂不支持预览"); else if (file.content === null) setNotice("文件过大或编码不受支持，已阻止编辑"); else store.openFile(file); } catch (e) { if (useAppStore.getState().workspace?.openedAt === openedAt) setNotice(message(e)); } }}
         onNotice={setNotice}
       />}
-      {view !== "files" && (gitReady ? <RepositorySidebar scope={view === "worktrees" ? repositoryScope : currentRepository ? `base:${currentRepository.repositoryGroupId}` : "all"} onScope={chooseScope} current={currentRepository}/> : <p className="panel-empty">{workspaceLoadingText(store.workspace)}</p>)}
+      {view === "history" && gitReady && currentRepository ? <div ref={setGraphSidebar}/> : view !== "files" && (gitReady ? <RepositorySidebar scope={view === "worktrees" ? repositoryScope : currentRepository ? `base:${currentRepository.repositoryGroupId}` : "all"} onScope={chooseScope} current={currentRepository}/> : <p className="panel-empty">{workspaceLoadingText(store.workspace)}</p>)}
     </aside>
     <div className="sidebar-resizer" title="拖拽调整侧栏宽度，双击恢复默认" onPointerDown={startSidebarResize} onDoubleClick={resetSidebarWidth}/>
     <div className="workbench-area" hidden={view !== "worktrees"}>{gitReady ? <WorktreePanel key={store.workspace.openedAt} scope={repositoryScope} onScopeChange={setRepositoryScope} active={view === "worktrees"} focusWorktree={focusWorktree} focusRequest={worktreeFocusRequest} onNavigate={navigateWorktree}/> : <div className="workbench-page"><h1>Worktree</h1><WorkspaceLoading workspace={store.workspace} error={workspaceLoadError} retry={retryWorkspace}/></div>}</div>
-    <div className="workbench-area" hidden={view !== "changes" && view !== "history"}>{gitReady ? <GitWorkspace key={store.workspace.openedAt} repository={currentRepository} tab={view === "history" ? "history" : view === "changes" ? "changes" : lastGitView} onTab={showGit} active={view === "changes" || view === "history"} focusHash={focusHash} focusRequest={historyFocusRequest} historyWorktree={historyWorktree} onWorktree={showWorktree} branchPicker={currentRepository && <BranchPicker current={currentRepository.branch} repositoryId={currentRepository.id} onSwitch={switchBranch}/>}/> : <div className="workbench-page"><h1>Git</h1><WorkspaceLoading workspace={store.workspace} error={workspaceLoadError} retry={retryWorkspace}/></div>}</div>
+    <div className="workbench-area" hidden={view !== "changes" && view !== "history"}>{gitReady ? <GitWorkspace key={store.workspace.openedAt} repository={currentRepository} graphSidebar={graphSidebar} worktrees={store.workspace.repositoryGroups?.find(g => g.repositoryGroupId === currentRepository?.repositoryGroupId)?.worktrees} tab={view === "history" ? "history" : view === "changes" ? "changes" : lastGitView} onTab={showGit} active={view === "changes" || view === "history"} focusHash={focusHash} focusRequest={historyFocusRequest} historyWorktree={historyWorktree} onWorktree={showWorktree} branchPicker={currentRepository && <BranchPicker current={currentRepository.branch} repositoryId={currentRepository.id} onSwitch={switchBranch}/>}/> : <div className="workbench-page"><h1>Git</h1><WorkspaceLoading workspace={store.workspace} error={workspaceLoadError} retry={retryWorkspace}/></div>}</div>
     <main className="editor-area" hidden={view !== "files"}>
       <div className="tab-strip">
         <div className="tabs">{store.tabs.map((tab) => <div key={tab.id} className={`tab ${tab.id === store.activeId ? "active" : ""}`} title={tabTooltip(tab)} onClick={() => store.activate(tab.id)}>
@@ -374,10 +381,10 @@ function WorkspaceLoading({ workspace, error, retry }: { workspace: WorkspaceInf
 function OpenWorkspace({ path, setPath, open, error, recent, removeRecent, busy, logout }: { path: string; setPath(v: string): void; open(path?: string): void; error: string; recent: string[]; removeRecent(path: string): void; busy: boolean; logout(): void }) {
   const summaries = useQuery({ queryKey: ["workspace-change-summary", recent], queryFn: () => api.workspaceChangeSummary(recent), enabled: recent.length > 0, staleTime: 30_000 });
   const summaryMap = new Map((summaries.data ?? []).map((summary) => [summary.path, summary]));
-  return <div className="open-page"><div className="open-card"><button className="open-logout" onClick={logout}><LogOut/>退出登录</button><div className="logo"><Files/></div><h1>Code Workspace</h1><p>打开一个本地目录，浏览、编辑并检查 Git 修改。</p><label>工作区绝对路径</label><div className="open-input-row"><input autoFocus value={path} disabled={busy} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && open()} placeholder="/home/user/project"/><button className="primary" disabled={busy} onClick={() => open()}>{busy ? "正在打开…" : "打开工作区"}</button></div>{error && <div className="error">{error}</div>}{recent.length > 0 && <section className="recent-workspaces"><h2><Clock3/>最近打开</h2>{recent.map((item) => {
+  return <RemoteGitPanel logout={logout} busy={busy}><p>打开一个本地目录，浏览、编辑并检查 Git 修改。</p><label>工作区绝对路径</label><div className="open-input-row"><input autoFocus value={path} disabled={busy} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && open()} placeholder="/home/user/project"/><button className="primary" disabled={busy} onClick={() => open()}>{busy ? "正在打开…" : "打开工作区"}</button></div>{error && <div className="error">{error}</div>}{recent.length > 0 && <section className="recent-workspaces"><h2><Clock3/>最近打开</h2>{recent.map((item) => {
     const summary = summaryMap.get(item);
     return <div className="recent-workspace" key={item}><button className="recent-open" disabled={busy} title={workspaceSummaryTitle(summary)} onClick={() => open(item)}><FolderOpen/><span><strong>{item.split("/").filter(Boolean).at(-1) ?? item}</strong><small>{item}</small></span>{summary && <ChangeCountBadge count={summary.changedFileCount} title={workspaceSummaryTitle(summary)}/>}<ArrowRight/></button><button className="recent-remove" title="从最近列表移除" onClick={() => removeRecent(item)}><X/></button></div>;
-  })}</section>}<small>最近路径只保存在当前浏览器。服务不会启动终端或管理任何外部工具会话。</small></div></div>;
+  })}</section>}<small>最近路径只保存在当前浏览器。服务不会启动终端或管理任何外部工具会话。</small></RemoteGitPanel>;
 }
 
 function NavButton({ active, title, onClick, children }: { active: boolean; title: string; onClick(): void; children: React.ReactNode }) { return <button className={active ? "active" : ""} aria-current={active ? "page" : undefined} title={title} onClick={onClick}>{children}<span>{title}</span></button>; }

@@ -159,3 +159,77 @@ it("opens cleanup as a read-only dialog and restores the selected detail and foc
   expect(document.activeElement).toBe(trigger);
   expect(document.querySelector("[data-worktree].selected")?.getAttribute("data-worktree")).toBe("dirty");
 });
+
+it("reads remote history and commit detail through the SSH target APIs", async () => {
+  const remoteCommit = commit("b", "remote commit");
+  vi.spyOn(api, "remoteRefs").mockResolvedValue([]);
+  vi.spyOn(api, "remoteGraph").mockResolvedValue(page([remoteCommit]));
+  vi.spyOn(api, "remoteCommit").mockResolvedValue({ ...remoteCommit, body: "remote body", committerName: "Tester", committerEmail: "test@example.com", files: [], additions: 0, deletions: 0 });
+  mount(<HistoryPanel repository={repository} source="remote" targetId="target-1" onWorktree={vi.fn()}/>);
+  await screen.findByText("remote commit");
+  expect(api.remoteGraph).toHaveBeenCalledWith("target-1", 0, { scope: "all" });
+  await waitFor(() => expect(api.remoteCommit).toHaveBeenCalledWith("target-1", remoteCommit.hash));
+  expect(screen.getByText("remote body")).toBeTruthy();
+});
+
+it("renders remote worktrees as SSH read-only and hides local cleanup actions", async () => {
+  const remote = worktree("remote-wt", true, true);
+  vi.spyOn(api, "remoteWorktrees").mockResolvedValue({ groups: [group("remote", [remote]) ] });
+  mount(<WorktreePanel source="remote" targetId="target-1" onNavigate={vi.fn()}/>);
+  const row = await screen.findByRole("row", { name: /remote-wt/ });
+  fireEvent.click(row);
+  expect(screen.getByText("SSH 只读：不提供清理预览、文件跳转或本地路径操作。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /清理预览/ })).toBeNull();
+  expect(api.remoteWorktrees).toHaveBeenCalledWith("target-1");
+});
+
+it("shows the SSH registry before status, prioritizes a deferred row and skips missing directories", async () => {
+  const first = worktree("first", null, true), later = worktree("later", null);
+  const missing = { ...worktree("missing", null), missing: true, error: "目录缺失" };
+  vi.spyOn(api, "remoteWorktrees").mockResolvedValue({ statusBatchSize: 1, groups: [group("remote", [missing, first, later])] });
+  let finish!: (value: WorktreeStatus) => void;
+  const reads = vi.spyOn(api, "remoteWorktreeStatus").mockImplementation(async (_, id) => id === "first" ? new Promise<WorktreeStatus>(resolve => { finish = resolve; }) : worktree(id, false));
+  mount(<WorktreePanel source="remote" targetId="ssh" onNavigate={vi.fn()}/>);
+  const deferred = await screen.findByRole("row", { name: /later/ });
+  expect(within(deferred).getByText("待查看")).toBeTruthy();
+  await waitFor(() => expect(reads).toHaveBeenCalledWith("ssh", "first"));
+  expect(reads).toHaveBeenCalledTimes(1);
+  fireEvent.click(deferred);
+  await screen.findByRole("row", { name: /later · 有修改/ });
+  finish(worktree("first", true, true));
+  await screen.findByText("状态已检查 2 / 2");
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Worktree 详情")).toBeTruthy();
+  expect(screen.queryByText(/继续读取/)).toBeNull();
+});
+
+it("filters the graph by full ref without checkout, selects the tip and locates its exact Worktree", async () => {
+  const tip = commit("c", "Topic tip"), base = commit("a", "Base");
+  const tree = { ...worktree("topic-wt", true), branch: "feat/topic", head: tip.hash };
+  const sidebar = document.createElement("div"), onWorktree = vi.fn();
+  const checkout = vi.spyOn(api, "switchBranch");
+  const names = ["refs/heads/feat/topic", "refs/remotes/origin/feat/topic", "refs/tags/feat/topic"];
+  vi.mocked(api.refs).mockResolvedValue(names.map(fullName => ({ fullName, name: fullName.split("/").slice(2).join("/"), kind: "ref" })));
+  const graph = vi.spyOn(api, "graph").mockImplementation(async (_, __, options) => options?.scope === "ref"
+    ? page([tip, base], { scope: "ref" }) : page([base, tip]));
+  mount(<HistoryPanel repository={repository} graphSidebar={sidebar} worktrees={[tree]} onWorktree={onWorktree}/>);
+  const nav = within(sidebar);
+  await screen.findByText("Base");
+  expect(graph).toHaveBeenCalledWith(0, "repo", { scope: "all" });
+  for (const [index, name] of names.entries()) {
+    const buttons = nav.getAllByTitle(`查看历史：${name.split("/").slice(2).join("/")}`);
+    fireEvent.click(buttons[index === 2 ? 1 : 0]);
+    await waitFor(() => expect(graph).toHaveBeenLastCalledWith(0, "repo", { scope: "ref", ref: name }));
+    await waitFor(() => expect(document.querySelector(".graph-commit.selected")?.getAttribute("data-commit")).toBe(tip.hash));
+    if (index === 0) {
+      fireEvent.click(screen.getByRole("button", { name: "查看目录" }));
+      expect(onWorktree).toHaveBeenCalledWith(tree.worktreeId);
+    }
+  }
+  fireEvent.change(nav.getByLabelText("搜索引用或目录"), { target: { value: "origin" } });
+  expect(nav.queryByTitle("查看历史：feat/topic")).toBeNull();
+  expect(nav.getByTitle("查看历史：origin/feat/topic")).toBeTruthy();
+  fireEvent.click(nav.getByText("全部提交"));
+  await waitFor(() => expect(graph).toHaveBeenLastCalledWith(0, "repo", { scope: "all" }));
+  expect(checkout).not.toHaveBeenCalled();
+});

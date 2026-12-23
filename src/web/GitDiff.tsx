@@ -11,14 +11,16 @@ export interface DiffSelection {
   hash?: string;
 }
 
-export function GitDiff({ repositoryId, selection, active = true }: { repositoryId: string; selection: DiffSelection; active?: boolean }) {
+export function GitDiff({ repositoryId, selection, active = true, source = "local", targetId }: { repositoryId: string; selection: DiffSelection; active?: boolean; source?: "local" | "remote"; targetId?: string }) {
   const [sideBySide, setSideBySide] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string>();
   const query = useQuery({
-    queryKey: ["git", "inline-diff", repositoryId, selection.scope, selection.hash, selection.path],
+    queryKey: ["git", source, targetId, "inline-diff", repositoryId, selection.scope, selection.hash, selection.path],
     queryFn: () => selection.scope === "commit"
-      ? api.commitDiff(selection.hash!, selection.path, repositoryId)
-      : api.diff(selection.scope, selection.path, repositoryId),
+      ? source === "remote"
+        ? api.remoteCommitDiff(targetId!, selection.hash!, selection.path)
+        : api.commitDiff(selection.hash!, selection.path, repositoryId)
+      : source === "remote" ? api.remoteChangeDiff(targetId!, selection.scope, selection.path!) : api.diff(selection.scope, selection.path, repositoryId),
     enabled: active,
     retry: false
   });
@@ -44,13 +46,14 @@ export function GitDiff({ repositoryId, selection, active = true }: { repository
         </div>
         {document.truncated && <p className="boundary-note">部分文件超过预览限制，未加载其内容。</p>}
         {file.truncated ? <p className="panel-empty">文件超过预览大小限制，未加载内容。</p>
-          : file.binary ? <BinaryDiff file={file} document={document} repositoryId={repositoryId}/>
+          : file.binary ? <BinaryDiff file={file} document={document} repositoryId={repositoryId} source={source}/>
           : <div className="git-diff-editor"><DiffViewer key={`${repositoryId}:${document.id}:${file.path}`} height="100%" theme="vs-dark" language={languageFor(file.path)} original={file.oldText ?? ""} modified={file.newText ?? ""} options={{ readOnly: true, originalEditable: false, automaticLayout: true, renderSideBySide: sideBySide, useInlineViewWhenSpaceIsLimited: true, minimap: { enabled: false }, fontSize: 13, scrollBeyondLastLine: false }}/></div>}
       </>}
   </section>;
 }
 
-function BinaryDiff({ file, document, repositoryId }: { file: DiffFile; document: DiffDocument; repositoryId: string }) {
+function BinaryDiff({ file, document, repositoryId, source }: { file: DiffFile; document: DiffDocument; repositoryId: string; source: "local" | "remote" }) {
+  if (source === "remote") return <p className="panel-empty">远程 SSH 模式暂不支持二进制图片预览。</p>;
   if (!/\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(file.path)) return <p className="panel-empty">二进制文件暂不支持内容预览。</p>;
   const url = (source: string, path: string, hash?: string) => `/api/git/image?${new URLSearchParams({ sessionId: apiSessionId(), source, path, repositoryId, ...(hash ? { hash } : {}) })}`;
   const oldSource = document.scope === "working" ? "index" : document.scope === "commit" ? "commit" : "head";
