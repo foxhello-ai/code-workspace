@@ -1,7 +1,7 @@
 import type { GitFetchResult } from "../../shared/contracts.js";
 import { config } from "../config.js";
 import { AppError } from "../errors.js";
-import { GitRunner } from "../infrastructure/git-runner.js";
+import type { GitCommandRunner } from "../infrastructure/git-runner.js";
 
 // Shared by browser sessions, keyed by canonical common-dir identity, never by remote URL.
 export class RepositoryTasks {
@@ -17,7 +17,7 @@ export class RepositoryTasks {
     try { return await task; } finally { if (this.locks.get(groupId) === task) this.locks.delete(groupId); }
   }
 
-  fetch(groupId: string, runner: GitRunner): Promise<GitFetchResult> {
+  fetch(groupId: string, runner: GitCommandRunner): Promise<GitFetchResult> {
     const pending = this.fetching.get(groupId);
     if (pending) return pending;
     const task = this.exclusive(groupId, async () => {

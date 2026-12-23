@@ -117,7 +117,34 @@ Windows 配置使用 JSON：
 
 在 PowerShell 中修改配置后执行 `code-workspace restart`；或通过 `$env:PORT = '43111'` 临时覆盖。可通过 `CODE_WORKSPACE_HOME` 自定义安装根目录，`CODE_WORKSPACE_BIN_DIR` 自定义命令目录；两个平台均支持路径中包含空格，Windows 还验证中文路径。
 
-不要将 `HOST` 改为 `0.0.0.0` 或公网地址，除非另行配置 TLS、网络访问控制和强密码。Code Workspace 用于编辑本机文件，默认只允许本机浏览器访问是必要的安全边界。
+### SSH 远程只读工作区
+
+中心服务可以通过 SSH 读取远程 Git，不需要在远程主机安装 Code Workspace。普通模式只需要 SSH、Git、POSIX `sh` 和 `head`，只限制应用发出的请求。要限制泄漏密钥的权限，先在远端部署 [专用只读账号和 Forced Command 守卫](remote-ssh-git-migration.md#11-ssh-连接隔离与强制命令只读账号)（另需 Python 3），再从中心服务配置启用 `forcedCommand: true`。登录本机后，在首页选择「SSH 远程工作区」并进入「管理 SSH 主机」，可从 SSH Config 导入显式 Host 别名，也可以手动填写主机。先测试连接，再设置授权根目录和默认目录；之后通过目录浏览器选择目录并显式打开工作区。
+
+配置默认保存在 `~/.code-workspace/remote-git.json`。也可以使用 `REMOTE_GIT_CONFIG` 指向服务端文件：
+
+```ini
+REMOTE_GIT_CONFIG=/etc/code-workspace/remote-git.json
+REMOTE_GIT_SSH_CONTROL_PERSIST_MS=0
+REMOTE_GIT_CACHE_MS=30000
+GIT_STATUS_LIMIT=40
+```
+
+推荐配置授权根目录：
+
+```json
+{
+  "hosts": [{
+    "id": "dev-01",
+    "name": "开发机 01",
+    "sshHost": "dev-01",
+    "rootPath": "/srv/projects",
+    "defaultPath": "/srv/projects"
+  }]
+}
+```
+
+SSH 远程模式默认先显示全部仓库和 Worktree，点击仓库后才加载 Graph；支持按需文件树、UTF-8 只读预览及逐文件修改 Diff。它不支持远程保存、fetch、分支切换或删除 Worktree。客户端默认关闭 Agent、TTY、端口转发、ProxyCommand/ProxyJump 和 ControlMaster，并只使用解析后的安全 SSH 字段。主机管理仅允许中心服务本机的回环登录会话；不要把私钥内容写入 JSON 或通过浏览器提交。默认启用 `BatchMode=yes` 和 `StrictHostKeyChecking=yes`。完整说明见 [SSH 远程 Git 改造文档](remote-ssh-git-migration.md)。
 
 ## 发布维护者
 

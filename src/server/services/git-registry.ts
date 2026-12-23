@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import type { GitRepositoryGroup, GitRepositoryInfo, GitWorktree } from "../../shared/contracts.js";
 import { GitRunner } from "../infrastructure/git-runner.js";
+import type { GitCommandRunner } from "../infrastructure/git-runner.js";
 import { config } from "../config.js";
 
 export const stableId = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16);

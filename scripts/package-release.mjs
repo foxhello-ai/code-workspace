@@ -26,7 +26,7 @@ rmSync(archivePath, { force: true });
 rmSync(checksumPath, { force: true });
 mkdirSync(packageDir, { recursive: true });
 
-for (const source of ["dist", "bin", "package.json", "package-lock.json", "README.md", "README.en.md"]) {
+for (const source of ["dist", "bin", "scripts/code-workspace-ssh-guard.py", "scripts/code-workspace-sshd.conf", "scripts/install-ssh-guard.sh", "docs/remote-ssh-git-migration.md", "package.json", "package-lock.json", "README.md", "README.en.md"]) {
   cpSync(path.join(root, source), path.join(packageDir, source), { recursive: true });
 }
 

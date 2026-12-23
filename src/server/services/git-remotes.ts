@@ -2,6 +2,7 @@ import path from "node:path";
 import type { GitRemoteAddresses } from "../../shared/contracts.js";
 import { config } from "../config.js";
 import { GitRunner } from "../infrastructure/git-runner.js";
+import type { GitCommandRunner } from "../infrastructure/git-runner.js";
 
 // Only display transport locations: credentials, query strings and fragments never reach the client.
 function displayAddress(raw: string, root: string) {
@@ -21,9 +22,11 @@ function displayAddress(raw: string, root: string) {
   return null;
 }
 
-export async function readGitRemoteAddresses(root: string): Promise<GitRemoteAddresses> {
+export async function readGitRemoteAddresses(root: string, providedRunner?: GitCommandRunner): Promise<GitRemoteAddresses> {
   const result: GitRemoteAddresses = { primaryName: null, primaryUrl: null, remotes: [] };
-  const runner = new GitRunner(root, Date.now() + config.gitTimeoutMs);
+  // Guarded accounts must never transmit Git config or credentials embedded in URLs.
+  if (providedRunner?.hideRemoteAddresses) return result;
+  const runner = providedRunner ?? new GitRunner(root, Date.now() + config.gitTimeoutMs);
   try {
     // NUL-delimited config preserves spaces and all URLs; do not parse the human-oriented remote -v table.
     const raw = await runner.text(["config", "--null", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"], { allowFailure: true });

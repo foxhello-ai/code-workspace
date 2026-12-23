@@ -1,3 +1,6 @@
+import os from "node:os";
+import { registerRemoteWorkspaceRoutes } from "./remote-workspace-routes.js";
+import { remotePath } from "./services/remote-files.js";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
@@ -15,15 +18,19 @@ import { WatchService } from "./services/watch-service.js";
 import { RepositoryTasks } from "./services/repository-tasks.js";
 import { WorktreeService } from "./services/worktree-service.js";
 import { AuthService } from "./services/auth-service.js";
+import { RemoteGitManager, loadRemoteGitConfig } from "./services/remote-git-manager.js";
 import type { HistoryScope, GitWorktree, WorkspaceChangeSummary, WorkspaceInfo } from "../shared/contracts.js";
 
-export async function buildApp(options: { disableAuth?: boolean; webRoot?: string } = {}) {
+export async function buildApp(options: { disableAuth?: boolean; webRoot?: string; remoteGitConfigPath?: string; remoteGitConfig?: import("./services/remote-git-source.js").RemoteGitConfig } = {}) {
   const app = Fastify({ logger: true, bodyLimit: 12 * 1024 * 1024, genReqId: () => crypto.randomUUID() });
   await app.register(websocket);
   const auth = new AuthService();
   type Session = { workspace: WorkspaceService; git: GitService; hub: EventHub; watcher: WatchService; files: FileService; worktrees: WorktreeService; editor: { paths: string[]; dirtyPaths: string[] }; lastSeen: number };
   const sessions = new Map<string, Session>();
   const tasks = new RepositoryTasks();
+  const explicit = options.remoteGitConfigPath ?? config.remoteGitConfigPath;
+  const profiles = explicit || path.join(os.homedir(), ".code-workspace", "remote-git.json");
+  const remoteGit = new RemoteGitManager(options.remoteGitConfig ?? await loadRemoteGitConfig(explicit || (existsSync(profiles) ? profiles : "")), tasks, profiles);
   tasks.onChange = groupId => {
     for (const scope of sessions.values()) {
       try { const context = scope.workspace.get(); if (context.info.repositoryGroups?.some(g => g.repositoryGroupId === groupId)) { scope.git.invalidate(); scope.hub.emit(context.info.id, { type: "git.refsChanged" }); } } catch { /* closed session */ }
@@ -72,6 +79,7 @@ export async function buildApp(options: { disableAuth?: boolean; webRoot?: strin
 
   app.addHook("preValidation", async request => {
     if (!request.url.startsWith("/api/git/")) return;
+    if (request.url.startsWith("/api/git/remote-") || request.url.startsWith("/api/git/remote/")) return;
     const initialization = session(request).workspace.get().info.initialization;
     if (initialization && initialization.status !== "ready" && request.url !== "/api/git/editor-state") throw new AppError(409, "WORKSPACE_LOADING", "Git 信息尚未加载完成，请稍后重试");
     const q = request.query as Record<string, unknown>;
@@ -276,6 +284,70 @@ export async function buildApp(options: { disableAuth?: boolean; webRoot?: strin
   app.patch<{ Body: { from: string; to: string } }>("/api/files/rename", async (request) => { await session(request).files.move(request.body.from, request.body.to); return { data: null, requestId: request.id }; });
   app.delete<{ Querystring: { path: string; recursive?: string; confirmed?: string } }>("/api/files", async (request) => { await session(request).files.remove(request.query.path, request.query.recursive === "true", request.query.confirmed === "true"); return { data: null, requestId: request.id }; });
   app.get<{ Querystring: { path: string } }>("/api/files/absolute-path", async (request) => ({ data: (await session(request).workspace.get().guard.resolveExisting(request.query.path)).absolute, requestId: request.id }));
+
+  registerRemoteWorkspaceRoutes(app, remoteGit, sessionId);
+  app.get("/api/git/remote-hosts", async request => ({ data: remoteGit.hosts(), requestId: request.id }));
+  app.get("/api/git/remote-targets", async request => ({ data: remoteGit.targets(), requestId: request.id }));
+  app.post<{ Params: { targetId: string } }>("/api/git/remote-targets/:targetId/test", async request => ({ data: await remoteGit.test(request.params.targetId, sessionId(request)), requestId: request.id }));
+  const remoteTarget = (request: { query?: unknown; headers: Record<string, unknown> }) => {
+    const targetId = typeof request.query === "object" && request.query ? (request.query as Record<string, unknown>).targetId : undefined;
+    if (typeof targetId !== "string" || !targetId) throw new AppError(400, "REMOTE_GIT_TARGET_REQUIRED", "必须指定 SSH 远程 Git targetId");
+    return remoteGit.scope(targetId, sessionId(request));
+  };
+  app.post<{ Params: { targetId: string } }>("/api/git/remote-targets/:targetId/refresh", async request => {
+    await remoteGit.refresh(request.params.targetId, sessionId(request));
+    return { data: null, requestId: request.id };
+  });
+  type RemoteQuery = { targetId: string };
+  for (const route of ["status", "refs", "branches"] as const) app.get<{ Querystring: RemoteQuery }>(`/api/git/remote/${route}`, async request => {
+    const { cache, git } = await remoteTarget(request);
+    const data = await cache.read([route], async () => route === "status" ? git.status(true) : git[route]());
+    return { data, requestId: request.id };
+  });
+  type RemoteHistoryQuery = RemoteQuery & { cursor?: string; limit?: string; scope?: HistoryScope; ref?: string; graphRevision?: string };
+  for (const route of ["history", "graph"] as const) app.get<{ Querystring: RemoteHistoryQuery }>(`/api/git/remote/${route}`, async request => {
+    const scope = await remoteTarget(request);
+    const query = request.query;
+    const cursor = Number(query.cursor ?? 0);
+    const limit = Number(query.limit ?? (route === "graph" ? 100 : 50));
+    const load = () => route === "history"
+      ? scope.git.history(String(cursor), limit, undefined, query.scope ?? "all", query.ref, query.graphRevision)
+      : scope.git.graph(cursor, limit, undefined, query.scope ?? "all", query.ref, query.graphRevision);
+    try {
+      // Subsequent pages must validate the live graph revision, even on repeat requests.
+      const data = cursor === 0 ? await scope.cache.read([route, limit, query.scope ?? "all", query.ref], load) : await load();
+      return { data, requestId: request.id };
+    } catch (error) {
+      if (error instanceof AppError && error.code === "GRAPH_CHANGED") scope.refresh();
+      throw error;
+    }
+  });
+  app.get<{ Querystring: RemoteQuery & { repositoryGroupId?: string; view?: string } }>("/api/git/remote/worktrees", async request => {
+    const scope = await remoteTarget(request);
+    return { data: await scope.overview(request.query.view === "registry", request.query.repositoryGroupId), requestId: request.id };
+  });
+  app.get<{ Params: { worktreeId: string }; Querystring: RemoteQuery }>("/api/git/remote/worktrees/:worktreeId/status", async request => {
+    const scope = await remoteTarget(request);
+    return { data: await scope.worktreeStatus(request.params.worktreeId), requestId: request.id };
+  });
+  app.get<{ Querystring: RemoteQuery & { scope: "working" | "staged" | "all"; path: string } }>("/api/git/remote/diff", async request => {
+    const { scope, path: file } = request.query;
+    if (!["working", "staged", "all"].includes(scope) || typeof file !== "string" || !file || remotePath(`/${file}`) !== `/${file}`) {
+      throw new AppError(400, "INVALID_REMOTE_DIFF", "请选择要比较的修改文件");
+    }
+    const { git } = await remoteTarget(request);
+    return { data: await git.diff(scope, file), requestId: request.id };
+  });
+  app.get<{ Params: { hash: string }; Querystring: RemoteQuery }>("/api/git/remote/commits/:hash", async request => {
+    const { git, cache } = await remoteTarget(request);
+    return { data: await cache.read(["commit", request.params.hash], () => git.commit(request.params.hash)), requestId: request.id };
+  });
+  app.get<{ Params: { hash: string }; Querystring: RemoteQuery & { path?: string } }>("/api/git/remote/diff/commits/:hash", async request => {
+    const { git, cache } = await remoteTarget(request);
+    const { hash } = request.params;
+    const { path } = request.query;
+    return { data: await cache.read(["diff", hash, path], () => git.diff("commit", path, hash)), requestId: request.id };
+  });
 
   app.get<{ Querystring: { repositoryId?: string } }>("/api/git/repository", async (request) => { const scope = session(request); return { data: request.query.repositoryId ? scope.workspace.getRepository(request.query.repositoryId).repository : scope.workspace.get().info.git, requestId: request.id }; });
   app.get("/api/git/repositories", async (request) => {

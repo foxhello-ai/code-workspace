@@ -24,5 +24,10 @@ export const config = {
   gitDiscoveryTimeoutMs: Number(process.env.GIT_DISCOVERY_TIMEOUT_MS ?? 5000),
   watchDebounceMs: Number(process.env.WATCH_DEBOUNCE_MS ?? 250),
   watchMaxFiles: Number(process.env.WATCH_MAX_FILES ?? 5000),
+  remoteGitConfigPath: process.env.REMOTE_GIT_CONFIG ?? "",
+  remoteGitCacheMs: Number(process.env.REMOTE_GIT_CACHE_MS ?? 30_000),
+  // Connection multiplexing is intentionally opt-in; zero removes the
+  // long-lived control socket from the default credential boundary.
+  remoteGitSshControlPersistMs: Number(process.env.REMOTE_GIT_SSH_CONTROL_PERSIST_MS ?? 0),
   appPassword: process.env.APP_PASSWORD ?? (process.env.NODE_ENV === "test" ? "test-password" : passwordFromEnvFile())
 };

@@ -8,12 +8,14 @@ import { AppError } from "../errors.js";
 import { GitRunner } from "../infrastructure/git-runner.js";
 import { gitIdentity, readRegistry } from "./git-registry.js";
 import { PathGuard } from "../security/path-guard.js";
+import type { GitWorktree } from "../../shared/contracts.js";
+import type { GitRepositorySource } from "./git-source.js";
 
 export interface WorkspaceContext { info: WorkspaceInfo; guard: PathGuard; gitRunners: Map<string, GitRunner> }
 
 const ignoredDiscoveryDirs = new Set([".git", "node_modules", "target", "dist", "build", "coverage", ".gradle", ".idea", ".cursor"]);
 
-export class WorkspaceService {
+export class WorkspaceService implements GitRepositorySource {
   private registryQueue: Promise<unknown> = Promise.resolve();
   private current: WorkspaceContext | null = null;
   private openRequest = 0;
@@ -141,6 +143,11 @@ export class WorkspaceService {
     context.info.repositories = context.info.repositories.filter(r => registered.has(r.worktreeId) || context.info.repositoryGroups?.find(g => g.repositoryGroupId === r.repositoryGroupId)?.error || context.info.repositoryGroups?.find(g => g.repositoryGroupId === r.repositoryGroupId)?.truncated);
     context.info.git = context.info.repositories.find(r => r.id === context.info.git?.id) ?? context.info.repositories[0] ?? null;
     return groups;
+  }
+
+  runnerForWorktree(worktree: GitWorktree) {
+    if (worktree.repositoryId) return this.getRepository(worktree.repositoryId).runner;
+    return new GitRunner(worktree.path, Date.now() + config.gitTimeoutMs);
   }
 
   getGroup(groupId?: string) {

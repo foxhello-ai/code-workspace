@@ -3,6 +3,9 @@ export type ChangeCategory = "conflicted" | "staged" | "unstaged" | "untracked";
 export type DiffScope = "working" | "staged" | "all" | "commit";
 
 export interface GitRepositoryInfo {
+  source?: "local" | "ssh";
+  hostId?: string;
+  remotePath?: string;
   id: string;
   repositoryGroupId: string;
   worktreeId: string;
@@ -17,6 +20,43 @@ export interface GitRepositoryInfo {
   current: boolean;
   discoveryDepth: number;
   changedFileCount?: number;
+}
+
+
+export interface RemoteGitHostInfo {
+  forcedCommand?: boolean;
+  id: string;
+  name: string;
+  sshHost: string;
+  user?: string;
+  port?: number;
+  rootPath?: string;
+  defaultPath?: string;
+  repositories: RemoteGitTargetInfo[];
+}
+
+export type RemoteHostInput = Omit<RemoteGitHostInfo, "id" | "repositories" | "forcedCommand">;
+export interface RemoteDirectory {
+  path: string;
+  root: string;
+  entries: { name: string; directory: boolean; repository: boolean }[];
+  truncated: boolean;
+}
+export interface RemoteWorkspaceInfo {
+  id: string;
+  hostId: string;
+  path: string;
+  targets: RemoteGitTargetInfo[];
+  linked: RemoteGitTargetInfo[];
+  truncated: boolean;
+  skipped: number;
+}
+
+export interface RemoteGitTargetInfo {
+  id: string;
+  hostId: string;
+  name: string;
+  path: string;
 }
 
 export interface WorkspaceInfo {
@@ -89,6 +129,7 @@ export interface GitChangedFile {
 }
 
 export interface GitStatusSnapshot {
+  tracking?: { ref: string; ahead: number; behind: number };
   repositoryId: string;
   revision: number;
   branch: string | null;
@@ -139,6 +180,8 @@ export interface GitHistoryPage {
 export interface RemoteSyncResult { name: string; success: boolean; finishedAt: string; lastSuccessAt?: string; error?: string }
 export interface GitFetchResult { repositoryGroupId: string; startedAt: string; finishedAt: string; remotes: RemoteSyncResult[] }
 export interface GitWorktree {
+  remoteTargetId?: string;
+  outsideRoot?: boolean;
   worktreeId: string;
   repositoryGroupId: string;
   repositoryId?: string;
@@ -174,6 +217,9 @@ export interface WorktreeStatus extends GitWorktree {
   syncNote: string;
 }
 export interface WorktreeOverview {
+  errors?: string[];
+  /** Present on a registry-only response; zero disables automatic status reads. */
+  statusBatchSize?: number;
   groups: Array<Omit<GitRepositoryGroup, "worktrees"> & { worktrees: WorktreeStatus[]; changedFileCount: number; unknownCount: number; sync?: GitFetchResult; remote: GitRemoteAddresses }>;
 }
 export interface GitRemoteAddresses {
