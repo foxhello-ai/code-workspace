@@ -37,7 +37,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macos-latest currently resolves to capacity-constrained arm64 hosted runners.
+        # The published macOS/Linux tarball is built from the Linux runner; keep
+        # macOS-specific installer coverage out of the release gate until a
+        # stable macOS runner is available.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
