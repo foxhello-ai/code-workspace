@@ -116,8 +116,8 @@ PM2 配置位于 `ecosystem.config.cjs`，服务异常退出后会自动重启�
 
 ### 完整提交历史与本地、远程差异
 
-1. 进入 **Git → 提交历史**，点击 **获取远程**，获取当前本地仓库各已配置远程的新分支和提交。**刷新状态**只重读本地快照。
-2. 在提交图或列表中选择 **全部 / 当前 worktree / 指定引用**，按需加载更多提交；切换查看范围无需 checkout。
+1. 在本地或 SSH 主机选择目录并打开后，默认进入 **Git → 提交历史**。多仓库目录先展示第一个仓库，可切换仓库；不把不同仓库拼成一张图。默认按页展示本地分支、已获取的远程跟踪分支、标签和登记 Worktree 的 HEAD 可达的提交。本地可点击 **获取远程**；SSH 仅查看主机已有的引用，不执行 fetch。
+2. 左侧搜索分支、标签或目录，点击引用只筛选历史，不 checkout。分支旁的目录按钮可定位登记的 Worktree，查看路径和状态；没有检出的分支不会虚构目录。点击 **全部提交** 回到全图。选择一条提交，下方自动展示文件列表和第一个文件的 Diff，可点击 **详情** 收起。
 3. 点击全屏按钮扩大历史视图，按 `Esc` 或退出按钮返回；范围、已加载记录和选中项保留。
 4. 根据醒目的 **本地 HEAD**、本地/远程提交归属和 upstream 领先/落后数量，确认本地与远程的差别。选中提交可查看文件列表，逐文件或全部 Diff 在提交图下方展开。
 5. **工作区修改**按冲突、已暂存、未暂存和未跟踪分类；选择文件直接查看统一或并排差异，同一文件的暂存区和工作目录分别比较。切换 Git 标签或 Worktree 模块后，保留文件选择、历史范围和已加载记录。
@@ -213,3 +213,41 @@ B-009 与 B-010 阶段 A、P13/P14 的界面优化已实现，需求与追溯见
 Git 元数据监听仅覆盖必要的 refs、登记、HEAD/index，初始超过 5000 项时明确降级为手动刷新；不监听其他 Worktree 的全部源码。清理预览的活跃会话信息来自浏览器 15 秒心跳（45 秒有效），无法判断外部程序占用。
 
 本地浏览器验收样例可用 `node scripts/create-git-acceptance-fixture.mjs` 创建，脚本只建立临时 bare remote、两个 clone、关联 worktree 和 200 条以上历史，输出可打开的工作区路径。
+
+## SSH 远程只读工作区
+
+Code Workspace 由中心服务通过 SSH 读取远程主机，不需要在远程主机安装 Node.js、Code Workspace 或 Agent；普通模式远程仅需 SSH、Git、POSIX `sh` 和 `head`。
+
+**普通模式不能限制泄漏的私钥。** 需要远端强制只读时，请用专用账号和密钥，部署 [Forced Command 守卫](docs/remote-ssh-git-migration.md#11-ssh-连接隔离与强制命令只读账号)（另需 Python 3），验证后再设 `forcedCommand: true`。守卫主机由服务端管理，禁用连接复用，不返回 Git 远程地址。
+
+使用流程：打开「SSH 远程工作区」→「管理 SSH 主机」添加或从中心服务用户的 `~/.ssh/config` 导入别名→测试连接→选择/浏览授权目录→显式点击「打开工作区」。选择主机不会自动连接，打开工作区也不会自动加载 Graph；进入工作区后先展示全部仓库和 Worktree，点击某个仓库才加载其 Graph、历史、提交、Diff 和工作区修改。
+
+远程工作区还提供按需展开的只读文件树和 UTF-8 Monaco 预览。每层最多 2000 项，文件预览上限为 `min(2 MiB, FILE_READONLY_BYTES)`；二进制、非 UTF-8 和超大文件不下载到浏览器。SSH 远程模式不支持保存、fetch、切换分支、删除 Worktree 或远程文件监听。
+
+没有预先配置时也可以先打开主机管理界面。主机配置默认保存到中心服务用户的 `~/.code-workspace/remote-git.json`；也可以使用 `REMOTE_GIT_CONFIG` 指定服务端配置文件。推荐显式配置授权根目录：
+
+```json
+{
+  "hosts": [
+    {
+      "id": "dev-01",
+      "name": "开发机 01",
+      "sshHost": "dev-01",
+      "rootPath": "/srv/projects",
+      "defaultPath": "/srv/projects"
+    }
+  ]
+}
+```
+
+省略 `user` 和 `port` 时沿用 OpenSSH 别名配置。旧版 `repositories` 配置仍兼容，但要浏览仓库父目录需显式设置 `rootPath`。私钥、known_hosts 和远程命令不能通过网页提交。SSH 默认使用 `BatchMode=yes`、`StrictHostKeyChecking=yes`。
+
+```ini
+REMOTE_GIT_CONFIG=/absolute/path/to/remote-git.json
+# 默认 0：不复用 SSH ControlMaster；高安全模式建议保持 0
+REMOTE_GIT_SSH_CONTROL_PERSIST_MS=0
+REMOTE_GIT_CACHE_MS=30000
+GIT_STATUS_LIMIT=40
+```
+
+远程 Worktree 先返回登记列表，再按批次读取状态；共享 `git-common-dir` 的多个工作目录只展示一个仓库入口，避免重复查询。SSH 客户端默认关闭 Agent、TTY、端口转发、ProxyCommand/ProxyJump 和 ControlMaster，并只使用解析后的安全 SSH 字段。完整的 12 项 P0 清单、SSH 强制命令只读账号配置、方案 B 边界、API 和验收记录见 [SSH 远程 Git 改造文档](docs/remote-ssh-git-migration.md)。
