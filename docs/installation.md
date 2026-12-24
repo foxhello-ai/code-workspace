@@ -97,6 +97,7 @@ Windows 服务管理通过随机实例标记确认 PID 归属，停止命令不�
 HOST=127.0.0.1
 PORT=43110
 APP_PASSWORD=安装时生成的随机密码
+REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=false
 ```
 
 修改端口或密码后执行 `code-workspace restart`。可以在命令前传入环境变量临时覆盖，例如：
@@ -111,7 +112,8 @@ Windows 配置使用 JSON：
 {
   "HOST": "127.0.0.1",
   "PORT": 43110,
-  "APP_PASSWORD": "安装时生成的随机密码"
+  "APP_PASSWORD": "安装时生成的随机密码",
+  "REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT": false
 }
 ```
 
@@ -121,10 +123,12 @@ Windows 配置使用 JSON：
 
 中心服务可以通过 SSH 读取远程 Git，不需要在远程主机安装 Code Workspace。普通模式只需要 SSH、Git、POSIX `sh` 和 `head`，只限制应用发出的请求。要限制泄漏密钥的权限，先在远端部署 [专用只读账号和 Forced Command 守卫](remote-ssh-git-migration.md#11-ssh-连接隔离与强制命令只读账号)（另需 Python 3），再从中心服务配置启用 `forcedCommand: true`。登录本机后，在首页选择「SSH 远程工作区」并进入「管理 SSH 主机」，可从 SSH Config 导入显式 Host 别名，也可以手动填写主机。先测试连接，再设置授权根目录和默认目录；之后通过目录浏览器选择目录并显式打开工作区。
 
-配置默认保存在 `~/.code-workspace/remote-git.json`。也可以使用 `REMOTE_GIT_CONFIG` 指向服务端文件：
+主机可以在中心服务本机通过管理界面手动填写，也可以直接编辑配置文件。配置默认保存在 `~/.code-workspace/remote-git.json`；如需要从远程浏览器管理，设置 `REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=true`（仍需登录，且只建议在可信网络启用）。也可以使用 `REMOTE_GIT_CONFIG` 指向服务端文件：
 
 ```ini
 REMOTE_GIT_CONFIG=/etc/code-workspace/remote-git.json
+# 默认仅中心服务本机可管理；可信网络下可显式开启远程浏览器管理
+REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=false
 REMOTE_GIT_SSH_CONTROL_PERSIST_MS=0
 REMOTE_GIT_CACHE_MS=30000
 GIT_STATUS_LIMIT=40

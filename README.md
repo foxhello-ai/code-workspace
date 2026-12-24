@@ -184,6 +184,7 @@ Windows 发布 ZIP 的验证命令见[安装文档](docs/installation.md)。同�
 | `WATCH_DEBOUNCE_MS` | `250` | Git 状态刷新防抖 |
 | `WATCH_MAX_FILES` | `5000` | 文件监听最大条目数，超过后自动关闭实时监听以保护 Git 查询 |
 | `APP_PASSWORD` | 必填，无默认值 | 通过环境变量或未提交的 `.env` 配置；安装脚本自动生成随机密码 |
+| `REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT` | `false` | 允许已登录的远程浏览器管理 SSH 主机；扩大配置 CRUD 暴露面，仅建议在可信网络启用 |
 
 ## 安全边界
 
@@ -220,7 +221,7 @@ Code Workspace 由中心服务通过 SSH 读取远程主机，不需要在远程
 
 **普通模式不能限制泄漏的私钥。** 需要远端强制只读时，请用专用账号和密钥，部署 [Forced Command 守卫](docs/remote-ssh-git-migration.md#11-ssh-连接隔离与强制命令只读账号)（另需 Python 3），验证后再设 `forcedCommand: true`。守卫主机由服务端管理，禁用连接复用，不返回 Git 远程地址。
 
-使用流程：打开「SSH 远程工作区」→「管理 SSH 主机」添加或从中心服务用户的 `~/.ssh/config` 导入别名→测试连接→选择/浏览授权目录→显式点击「打开工作区」。选择主机不会自动连接，打开工作区也不会自动加载 Graph；进入工作区后先展示全部仓库和 Worktree，点击某个仓库才加载其 Graph、历史、提交、Diff 和工作区修改。
+使用流程：打开「SSH 远程工作区」→「管理 SSH 主机」手动填写主机或从中心服务用户的 `~/.ssh/config` 导入别名→测试连接→选择/浏览授权目录→显式点击「打开工作区」。默认只有中心服务本机登录可以保存主机；若要从远程浏览器手动配置，设置 `REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=true` 并重启服务。选择主机不会自动连接，打开工作区也不会自动加载 Graph；进入工作区后先展示全部仓库和 Worktree，点击某个仓库才加载其 Graph、历史、提交、Diff 和工作区修改。
 
 远程工作区还提供按需展开的只读文件树和 UTF-8 Monaco 预览。每层最多 2000 项，文件预览上限为 `min(2 MiB, FILE_READONLY_BYTES)`；二进制、非 UTF-8 和超大文件不下载到浏览器。SSH 远程模式不支持保存、fetch、切换分支、删除 Worktree 或远程文件监听。
 
@@ -244,6 +245,8 @@ Code Workspace 由中心服务通过 SSH 读取远程主机，不需要在远程
 
 ```ini
 REMOTE_GIT_CONFIG=/absolute/path/to/remote-git.json
+# 默认仅中心服务本机可管理；可信网络下可显式开启远程浏览器管理
+REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=false
 # 默认 0：不复用 SSH ControlMaster；高安全模式建议保持 0
 REMOTE_GIT_SSH_CONTROL_PERSIST_MS=0
 REMOTE_GIT_CACHE_MS=30000

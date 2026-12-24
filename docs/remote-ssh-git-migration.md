@@ -130,7 +130,7 @@
 
 ## 4. 配置格式
 
-默认无需预先创建 JSON。在中心服务本机登录后，通过「管理 SSH 主机」保存到 `~/.code-workspace/remote-git.json`。也可设置 `REMOTE_GIT_CONFIG` 指向服务端可读写的文件。
+默认无需预先创建 JSON。在中心服务本机登录后，通过「管理 SSH 主机」手动填写或导入别名，保存到 `~/.code-workspace/remote-git.json`。如果需要在远程浏览器完成手动配置，可显式设置 `REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=true` 后重启服务；该开关会扩大配置 CRUD 的网络暴露面，只适用于可信网络。也可设置 `REMOTE_GIT_CONFIG` 指向服务端可读写的文件。
 
 ```json
 {
@@ -176,6 +176,7 @@ POST /api/git/remote-workspaces/:id/file
 - SSH 目标、用户、端口、根目录只能来自服务端配置；远程命令由固定 POSIX `sh` 脚本和参数数组生成。
 - 路径按 POSIX 绝对路径校验，拒绝 `..`、`.git`、`.ssh` 和符号链接穿越；文件预览不会调用本地文件 API。
 - 只有中心服务本机、回环请求、登录会话且没有转发头才能管理主机；普通查看接口不具备 CRUD 权限。
+- 如确需从远程浏览器手动添加或编辑主机，可设置 `REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=true`；该模式仍要求登录会话，但会扩大 SSH 配置 CRUD 的网络暴露面，只应在可信网络启用。
 - 配置保存使用 0600 临时文件和原子替换，不返回私钥路径或远端 stderr 原文。
 - 单命令和输出都有超时/大小限制；远端无 Git、路径不可读、主机指纹失败等情况显示脱敏错误。
 - 设置 `rootPath` 时，发现到的根外 Worktree 仅显示 Git 登记信息，不读取其状态或文件；关闭或改主机后旧工作区/请求失效。
