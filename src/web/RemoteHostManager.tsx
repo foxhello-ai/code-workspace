@@ -21,10 +21,25 @@ export function RemoteHostManager({ hosts, close, changed }: { hosts: RemoteGitH
   const test = useMutation({ mutationFn: api.remoteHostTest });
   return <Dialog title="管理 SSH 主机" close={close}>
     {management.error && <p role="alert">{management.error.message}</p>}
-    {admin === false && <p>当前为只读访问，请在中心服务本机登录后管理主机。</p>}
+    {admin === false && <>
+      <p>当前为只读访问，请在中心服务本机登录后管理主机。</p>
+      <p className="ssh-manual-note">也可以直接在中心服务上编辑 <code>~/.code-workspace/remote-git.json</code>（或 <code>REMOTE_GIT_CONFIG</code> 指定的文件），保存后重启服务：</p>
+      <pre className="ssh-config-example">{`{
+  "hosts": [
+    {
+      "id": "dev-01",
+      "name": "开发机 01",
+      "sshHost": "dev-01",
+      "rootPath": "/srv/projects",
+      "defaultPath": "/srv/projects"
+    }
+  ]
+}`}</pre>
+      <p className="ssh-manual-note">如果要从远程浏览器使用此表单，请在中心服务设置 <code>REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT=true</code> 后重启，并仅在可信网络中开启。</p>
+    </>}
     {editing ? <HostForm host={editing === "new" ? undefined : editing} cancel={() => setEditing(undefined)} saved={changed}/> : <>
       <p>主机配置保存在中心服务。远端只需要 SSH 和 Git，无需预先指定仓库。</p>
-      {admin && <button className="ssh-cta" onClick={() => setEditing("new")}><Plus size={15}/>添加主机 / 从 SSH Config 导入</button>}
+      {admin && <button className="ssh-cta" onClick={() => setEditing("new")}><Plus size={15}/>添加主机（手动填写或导入 SSH Config）</button>}
       {!hosts.length && <p>尚未添加 SSH 主机。</p>}
       {hosts.map(host => <div className="ssh-host-item" key={host.id}>
         <div className="ssh-line"><Server size={18}/><div className="ssh-grow"><strong>{host.name}</strong><small>{host.forcedCommand ? "只读守卫协议 · 服务端管理" : "普通 SSH · 客户端只读"}</small><small>{host.sshHost} · {host.rootPath || "未指定目录"}</small></div>
@@ -49,7 +64,7 @@ function HostForm({ host, saved, cancel }: { host?: RemoteGitHostInfo; saved(hos
     <fieldset disabled={probe.isPending || save.isPending}>
       <label>从 SSH Config 导入<select value="" onChange={e => update({ sshHost: e.target.value, user: undefined, port: undefined, rootPath: "", defaultPath: "" })}><option disabled value="">选择中心服务的 SSH 别名…</option>{aliases.data?.map(alias => <option key={alias}>{alias}</option>)}</select></label>
       {aliases.error && <small>{aliases.error.message}，可手动输入。</small>}
-      <label>SSH 别名或主机地址<input required value={form.sshHost} placeholder="dev-server" onChange={e => update({ sshHost: e.target.value })}/></label>
+      <label>SSH 别名或主机地址 <small>不使用 SSH Config 时直接填写主机地址即可</small><input required value={form.sshHost} placeholder="dev-server" onChange={e => update({ sshHost: e.target.value })}/></label>
       <label>显示名称<input value={form.name} placeholder="默认使用 SSH 别名" onChange={e => update({ name: e.target.value })}/></label>
       <div className="ssh-line"><label>用户名（可选）<input placeholder="沿用 SSH 配置" value={form.user ?? ""} onChange={e => update({ user: e.target.value || undefined })}/></label><label>端口（可选）<input placeholder="沿用 SSH 配置" type="number" min="1" max="65535" value={form.port ?? ""} onChange={e => update({ port: e.target.value ? Number(e.target.value) : undefined })}/></label></div>
       <div className="ssh-line"><button type="button" disabled={!form.sshHost} onClick={() => probe.mutate(form)}>{probe.isPending ? "连接中…" : "测试连接"}</button>{probe.data && <small role="status">连接成功 · {probe.data.git}</small>}</div>

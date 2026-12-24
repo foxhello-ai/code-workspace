@@ -59,6 +59,8 @@ button { color:inherit; }
 .ssh-dialog h2 { font-size:18px; margin:0; }
 .ssh-dialog footer { justify-content:flex-end; margin-top:15px; }
 .ssh-dialog p,.ssh-dialog small,.ssh-preview p,.ssh-side small { color:#99a9be; line-height:1.65; overflow-wrap:anywhere; }
+.ssh-manual-note { margin:10px 0 0; }
+.ssh-config-example { margin:10px 0; padding:12px; overflow:auto; color:#d7e3f4; background:#0d1117; border:1px solid #354153; border-radius:6px; font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; }
 .ssh-dialog [role=alert],.ssh-space [role=alert] { color:#ffada0; }
 .ssh-dialog button.ssh-cta { background:#238636; color:white; }
 .ssh-dialog button.ssh-cta:hover { background:#2c9440; }

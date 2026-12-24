@@ -285,7 +285,7 @@ export async function buildApp(options: { disableAuth?: boolean; webRoot?: strin
   app.delete<{ Querystring: { path: string; recursive?: string; confirmed?: string } }>("/api/files", async (request) => { await session(request).files.remove(request.query.path, request.query.recursive === "true", request.query.confirmed === "true"); return { data: null, requestId: request.id }; });
   app.get<{ Querystring: { path: string } }>("/api/files/absolute-path", async (request) => ({ data: (await session(request).workspace.get().guard.resolveExisting(request.query.path)).absolute, requestId: request.id }));
 
-  registerRemoteWorkspaceRoutes(app, remoteGit, sessionId);
+  registerRemoteWorkspaceRoutes(app, remoteGit, sessionId, { allowRemoteManagement: config.remoteGitAllowRemoteManagement });
   app.get("/api/git/remote-hosts", async request => ({ data: remoteGit.hosts(), requestId: request.id }));
   app.get("/api/git/remote-targets", async request => ({ data: remoteGit.targets(), requestId: request.id }));
   app.post<{ Params: { targetId: string } }>("/api/git/remote-targets/:targetId/test", async request => ({ data: await remoteGit.test(request.params.targetId, sessionId(request)), requestId: request.id }));

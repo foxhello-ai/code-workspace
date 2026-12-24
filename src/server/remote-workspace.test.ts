@@ -21,7 +21,9 @@ async function createHost() {
 }
 
 const discoveryTimeout = settings.gitDiscoveryTimeoutMs;
+const remoteManagementDefault = settings.remoteGitAllowRemoteManagement;
 beforeEach(async () => {
+  settings.remoteGitAllowRemoteManagement = false;
   // Parallel suites launch multiple real Git binaries on the same machine.
   settings.gitDiscoveryTimeoutMs = 20000;
   dir = await realpath(await mkdtemp(path.join(tmpdir(), "remote-space-")));
@@ -31,7 +33,7 @@ beforeEach(async () => {
   vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
   app = await buildApp({ disableAuth: true, remoteGitConfig: { hosts: [] }, remoteGitConfigPath: profiles });
 });
-afterEach(async () => { settings.gitDiscoveryTimeoutMs = discoveryTimeout; await app.close(); vi.unstubAllEnvs(); await rm(dir, { force:true, recursive:true }); });
+afterEach(async () => { settings.gitDiscoveryTimeoutMs = discoveryTimeout; settings.remoteGitAllowRemoteManagement = remoteManagementDefault; await app.close(); vi.unstubAllEnvs(); await rm(dir, { force:true, recursive:true }); });
 
 it("imports only literal aliases; guards local host CRUD, tests SSH without a repository and persists edits", async () => {
   const config = path.join(dir, "config");
@@ -74,6 +76,19 @@ Host *
   expect(await readFile(profiles, "utf8")).not.toContain("forbidden");
   expect((await call(`hosts/${id}`, undefined, "DELETE")).statusCode).toBe(200);
   expect((await loadRemoteGitConfig(profiles)).hosts).toEqual([]);
+});
+
+it("allows remote authenticated management only when explicitly enabled", async () => {
+  await app.close();
+  settings.remoteGitAllowRemoteManagement = true;
+  app = await buildApp({ disableAuth: true, remoteGitConfig: { hosts: [] }, remoteGitConfigPath: profiles });
+  const remoteHeaders = { ...headers, host: "workspace.example", "x-forwarded-for": "10.0.0.8" };
+  const management = await app.inject({ method: "GET", url: "/api/git/remote-hosts/management", headers: remoteHeaders });
+  expect(management.statusCode).toBe(200);
+  expect(management.json().data.canManage).toBe(true);
+  const created = await app.inject({ method: "POST", url: "/api/git/remote-hosts", headers: remoteHeaders, payload: input() });
+  expect(created.statusCode).toBe(200);
+  expect((await loadRemoteGitConfig(profiles)).hosts).toHaveLength(1);
 });
 
 it("confines reads to the selected directory, skips symlinks and blocks stale and cross-session workspaces", async () => {

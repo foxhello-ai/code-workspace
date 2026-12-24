@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-function passwordFromEnvFile() {
+function envFileValue(key: string) {
   const file = path.resolve(process.cwd(), ".env");
   if (!existsSync(file)) return "";
-  const line = readFileSync(file, "utf8").split(/\r?\n/).find((item) => item.startsWith("APP_PASSWORD="));
-  return line?.slice("APP_PASSWORD=".length).trim() ?? "";
+  const line = readFileSync(file, "utf8").split(/\r?\n/).find((item) => item.startsWith(`${key}=`));
+  return line?.slice(key.length + 1).trim() ?? "";
 }
 
 export const config = {
@@ -25,9 +25,12 @@ export const config = {
   watchDebounceMs: Number(process.env.WATCH_DEBOUNCE_MS ?? 250),
   watchMaxFiles: Number(process.env.WATCH_MAX_FILES ?? 5000),
   remoteGitConfigPath: process.env.REMOTE_GIT_CONFIG ?? "",
+  // Host CRUD stays local-only by default. Set this explicitly when the
+  // authenticated web UI is intentionally exposed to trusted administrators.
+  remoteGitAllowRemoteManagement: /^(1|true|yes)$/i.test(process.env.REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT ?? envFileValue("REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT")),
   remoteGitCacheMs: Number(process.env.REMOTE_GIT_CACHE_MS ?? 30_000),
   // Connection multiplexing is intentionally opt-in; zero removes the
   // long-lived control socket from the default credential boundary.
   remoteGitSshControlPersistMs: Number(process.env.REMOTE_GIT_SSH_CONTROL_PERSIST_MS ?? 0),
-  appPassword: process.env.APP_PASSWORD ?? (process.env.NODE_ENV === "test" ? "test-password" : passwordFromEnvFile())
+  appPassword: process.env.APP_PASSWORD ?? (process.env.NODE_ENV === "test" ? "test-password" : envFileValue("APP_PASSWORD"))
 };
