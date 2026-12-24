@@ -23,9 +23,10 @@ load_config() {
   if [ -z "${HOST:-}" ]; then HOST="$(config_value HOST)"; fi
   if [ -z "${PORT:-}" ]; then PORT="$(config_value PORT)"; fi
   if [ -z "${APP_PASSWORD:-}" ]; then APP_PASSWORD="$(config_value APP_PASSWORD)"; fi
+  if [ -z "${REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT:-}" ]; then REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT="$(config_value REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT)"; fi
   HOST="${HOST:-127.0.0.1}"
   PORT="${PORT:-43110}"
-  export HOST PORT APP_PASSWORD
+  export HOST PORT APP_PASSWORD REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT
 }
 
 require_runtime() {

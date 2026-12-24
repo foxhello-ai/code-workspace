@@ -105,6 +105,7 @@ try {
             HOST = $(if ($env:HOST) { $env:HOST } else { '127.0.0.1' })
             PORT = $(if ($env:PORT) { [int]$env:PORT } else { 43110 })
             APP_PASSWORD = $password
+            REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT = $false
         }
         [IO.File]::WriteAllText($configFile, ($initialConfig | ConvertTo-Json), $utf8)
     }

@@ -19,7 +19,13 @@ const json = async file => JSON.parse(await readFile(file, "utf8"));
 
 async function settings() {
   const stored = await json(configFile);
-  const values = Object.fromEntries(["HOST", "PORT", "APP_PASSWORD"].map(key => [key, process.env[key] || stored[key]]));
+  const values = {
+    HOST: process.env.HOST || stored.HOST,
+    PORT: process.env.PORT || stored.PORT,
+    APP_PASSWORD: process.env.APP_PASSWORD || stored.APP_PASSWORD,
+    // Optional and intentionally disabled unless explicitly configured.
+    REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT: process.env.REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT || stored.REMOTE_GIT_ALLOW_REMOTE_MANAGEMENT || ""
+  };
   if (!values.APP_PASSWORD) throw new Error(`Set APP_PASSWORD in ${configFile}.`);
   if (!Number.isInteger(Number(values.PORT)) || Number(values.PORT) < 1 || Number(values.PORT) > 65535) throw new Error("PORT must be between 1 and 65535.");
   return values;
